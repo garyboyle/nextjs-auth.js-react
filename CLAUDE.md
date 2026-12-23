@@ -24,8 +24,10 @@ A small Next.js (pages router, plain JS/JSX) app that tracks "drinking days" aga
 
 There is a single MongoDB connection: the native driver's `MongoClient` promise in `src/lib/mongodb.js`, configured by `MONGODB_URI` (the database name is taken from the URI path). It is shared by:
 
-- **NextAuth** (`pages/api/auth/[...nextauth].js`) via `@next-auth/mongodb-adapter`.
+- **NextAuth** (`pages/api/auth/[...nextauth].js`) via `@auth/mongodb-adapter`.
 - **App data**, through `getUsers()` in `src/lib/db.js`, which returns the `users` collection. NextAuth's adapter also stores its users in that collection, so the two share it.
+
+Dependency pinning that is easy to break: the app runs stable `next-auth` v4 with `mongodb` 8 and `nodemailer` 11, which are **outside next-auth's declared peer ranges**. `package.json` `overrides` force them to resolve (that is what clears the `npm audit` findings), and the adapter is `@auth/mongodb-adapter` because the older `@next-auth/mongodb-adapter` breaks on driver 6+ (it reads `.value` from `findOneAndDelete`, which kills the magic-link token step). After changing any of next-auth, the adapter, `mongodb` or `nodemailer`, re-test a real sign-in end to end (request link in MailHog, follow it, check the session). Auth.js v5 is still beta and would not remove the need for the overrides.
 
 Data flow:
 - `pages/index.js` gets the user in `getServerSideProps` via `getUsers()`. It passes `name`, `maxDrinkingDays` and `drinkingDaysSoFar` to `src/components/nextDrinkingDay.jsx`, and shows the UI only when `useSession()` has a session.
