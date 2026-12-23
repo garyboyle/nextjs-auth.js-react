@@ -1,5 +1,5 @@
 import { getSession } from "../../../src/lib/auth";
-import { getUsers } from "../../../src/lib/db";
+import { saveProfile } from "../../../src/lib/db";
 import { parseProfile } from "../../../src/lib/validation";
 
 // Saves the signed-in user's own profile from the /editUser form. Only the
@@ -18,8 +18,7 @@ export default async function handler(req, res) {
     return res.redirect(303, `/editUser?error=${result.error}`);
   }
 
-  const users = await getUsers();
-  await users.updateOne({ email: session.user.email }, { $set: result.value });
+  await saveProfile(session.user.email, result.value);
 
   res.redirect(303, "/");
 }

@@ -1,11 +1,19 @@
 services:
-  mongo:
-    image: mongo:7
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: goals
+      POSTGRES_PASSWORD: goals
+      POSTGRES_DB: goals
     ports:
-      - 27017:27017
+      - 5432:5432
     volumes:
-      - db_data:/data/db
-      - ./docker/mongo-init:/docker-entrypoint-initdb.d:ro # seed scripts, run on first start only
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U goals -d goals"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   mailhog:
     image: mailhog/mailhog
@@ -14,4 +22,4 @@ services:
       - 8025:8025 # web ui
 
 volumes:
-  db_data:
+  pg_data:

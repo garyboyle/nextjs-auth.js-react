@@ -1,5 +1,5 @@
 import { getSession } from "../../../src/lib/auth";
-import { getUsers } from "../../../src/lib/db";
+import { saveCounters } from "../../../src/lib/db";
 import { parseCounters } from "../../../src/lib/validation";
 
 // Saves the signed-in user's two counters as absolute values (JSON body), used
@@ -16,8 +16,7 @@ export default async function handler(req, res) {
   const result = parseCounters(req.body);
   if (result.error) return res.status(400).json({ error: result.error });
 
-  const users = await getUsers();
-  await users.updateOne({ email: session.user.email }, { $set: result.value });
+  await saveCounters(session.user.email, result.value);
 
   res.status(200).json(result.value);
 }

@@ -1,26 +1,32 @@
-// End-to-end test of the magic-link sign-in flow (NextAuth + MongoDB adapter + SMTP)
+// End-to-end test of the magic-link sign-in flow (NextAuth + Postgres adapter + SMTP)
 // and of per-user data access: pages and API routes only serve and change the
 // signed-in user's own record.
 //
-// Prerequisites: `docker compose up -d` (MongoDB on 27017, MailHog on 1025/8025).
+// Prerequisites: `docker compose up -d` (Postgres on 5432, MailHog on 1025/8025).
 // It builds the app, starts it on a free port against a separate `goals_test`
-// database, and removes only its own data and its own MailHog message afterwards.
+// database (created and dropped by the test), and removes only its own MailHog
+// message afterwards. The app creates its own tables when it starts.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import net from "node:net";
-import { MongoClient } from "mongodb";
+import pg from "pg";
+import { SCHEMA_SQL } from "../src/lib/schema.js";
 
 const EMAIL = "e2e-signin@example.test";
 const OTHER = "e2e-other@example.test"; // a second user whose data must never change
 const MAILHOG = process.env.MAILHOG_URL ?? "http://localhost:8025";
-const MONGODB_URI = process.env.TEST_MONGODB_URI ?? "mongodb://localhost:27017/goals_test";
+// Admin connection (to the default database) used to create/drop the test database
+const ADMIN_URL = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://goals:goals@localhost:5432/postgres";
+const TEST_DB = "goals_test";
+const DATABASE_URL = ADMIN_URL.replace(/\/[^/]*$/, `/${TEST_DB}`);
 const NEXT_BIN = "node_modules/next/dist/bin/next";
 
 let base;
 let server;
 let serverLog = "";
-let mongo;
+let admin; // connected to the default database
+let db; // connected to the test database
 const jar = {};
 
 const cookieHeader = () => Object.entries(jar).map(([k, v]) => `${k}=${v}`).join("; ");
@@ -61,10 +67,16 @@ const freePort = () =>
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const users = () => mongo.db().collection("users");
 const profile = async (email) => {
-  const { name, maxDrinkingDays, drinkingDaysSoFar } = await users().findOne({ email });
-  return { name, maxDrinkingDays, drinkingDaysSoFar };
+  const { rows } = await db.query(
+    "SELECT name, max_drinking_days, drinking_days_so_far FROM users WHERE email = $1",
+    [email]
+  );
+  return {
+    name: rows[0].name,
+    maxDrinkingDays: rows[0].max_drinking_days,
+    drinkingDaysSoFar: rows[0].drinking_days_so_far,
+  };
 };
 const OTHER_PROFILE = { name: "Other", maxDrinkingDays: 99, drinkingDaysSoFar: 9 };
 const validForm = { name: "Renamed", maxDrinkingDays: "20", drinkingDaysSoFar: "5" };
@@ -83,18 +95,14 @@ before(async () => {
   } catch {
     throw new Error(`MailHog is not reachable at ${MAILHOG}. Run: docker compose up -d`);
   }
-  mongo = new MongoClient(MONGODB_URI, { serverSelectionTimeoutMS: 3000 });
+  admin = new pg.Client({ connectionString: ADMIN_URL, connectionTimeoutMillis: 3000 });
   try {
-    await mongo.connect();
+    await admin.connect();
   } catch {
-    throw new Error(`MongoDB is not reachable at ${MONGODB_URI}. Run: docker compose up -d`);
+    throw new Error(`Postgres is not reachable at ${ADMIN_URL}. Run: docker compose up -d`);
   }
-  const db = mongo.db();
-  await db.dropDatabase();
-  await db.collection("users").insertMany([
-    { email: EMAIL, name: "E2E", maxDrinkingDays: 10, drinkingDaysSoFar: 0 },
-    { email: OTHER, name: "Other", maxDrinkingDays: 99, drinkingDaysSoFar: 9 },
-  ]);
+  await admin.query(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE ${TEST_DB}`);
 
   const port = await freePort();
   base = `http://localhost:${port}`;
@@ -103,7 +111,7 @@ before(async () => {
     NODE_ENV: "production",
     NEXTAUTH_URL: base,
     NEXTAUTH_SECRET: "e2e-test-secret",
-    MONGODB_URI,
+    DATABASE_URL,
     EMAIL_SERVER_HOST: "localhost",
     EMAIL_SERVER_PORT: "1025",
     EMAIL_SERVER_USER: "",
@@ -120,13 +128,22 @@ before(async () => {
 
   for (let i = 0; i < 60; i++) {
     try {
-      if ((await fetch(`${base}/api/auth/csrf`)).ok) return;
+      if ((await fetch(`${base}/api/auth/csrf`)).ok) break;
     } catch {
       // not up yet
     }
     await sleep(500);
+    if (i === 59) throw new Error(`Server did not start:\n${serverLog}`);
   }
-  throw new Error(`Server did not start:\n${serverLog}`);
+
+  // The server created the tables on startup; now add two users.
+  db = new pg.Client({ connectionString: DATABASE_URL });
+  await db.connect();
+  await db.query(
+    `INSERT INTO users (email, name, max_drinking_days, drinking_days_so_far)
+     VALUES ($1, 'E2E', 10, 0), ($2, 'Other', 99, 9)`,
+    [EMAIL, OTHER]
+  );
 }, { timeout: 120_000 });
 
 after(async () => {
@@ -142,10 +159,19 @@ after(async () => {
   } catch {
     // MailHog unavailable; nothing to clean up
   }
-  if (mongo) {
-    await mongo.db().dropDatabase();
-    await mongo.close();
+  if (db) await db.end();
+  if (admin) {
+    await admin.query(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
+    await admin.end();
   }
+});
+
+test("the schema can be applied again without changing anything", async () => {
+  const before = await db.query("SELECT email, name, max_drinking_days FROM users ORDER BY email");
+  await db.query(SCHEMA_SQL);
+  await db.query(SCHEMA_SQL);
+  const after = await db.query("SELECT email, name, max_drinking_days FROM users ORDER BY email");
+  assert.deepEqual(after.rows, before.rows);
 });
 
 test("requesting a magic link sends an email", async () => {
@@ -250,13 +276,13 @@ test("the edit form shows the user's values and any error", async () => {
 });
 
 test("a user without a profile is sent to the edit form", async () => {
-  await users().updateOne({ email: EMAIL }, { $unset: { name: "" } });
+  await db.query("UPDATE users SET name = NULL WHERE email = $1", [EMAIL]);
   try {
     const res = await request("/");
     assert.ok([302, 307].includes(res.status), `status ${res.status}`);
     assert.match(res.headers.get("location"), /\/editUser$/);
   } finally {
-    await users().updateOne({ email: EMAIL }, { $set: { name: "Renamed" } });
+    await db.query("UPDATE users SET name = 'Renamed' WHERE email = $1", [EMAIL]);
   }
 });
 

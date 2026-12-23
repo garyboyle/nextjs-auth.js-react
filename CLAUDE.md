@@ -12,22 +12,27 @@ A small Next.js (pages router, plain JS/JSX) app that tracks "drinking days" aga
 - `npm run build` / `npm start` — production build / serve (`next start`; port 3000 unless `PORT` is set)
 - Node 26.x, set in `.nvmrc` and `engines` in `package.json`
 - `npm run lint` — ESLint 9 with `eslint-config-next` (flat config in `eslint.config.mjs`). Stay on ESLint 9: the Next config's plugins don't support 10 yet.
-- `npm test` — Node's built-in test runner (`tests/*.test.mjs`). `tests/validation.test.mjs`, `tests/schedule.test.mjs` and `tests/saveQueue.test.mjs` are pure unit tests (no services needed). `tests/signin.test.mjs` is the end-to-end suite (magic-link sign-in, per-user data isolation using a second seeded user, input validation, signed-out access): it needs `docker compose up -d` running, builds the app, starts it on a free port against a separate `goals_test` database, and cleans up after itself (including only its own MailHog message). Run it after changing next-auth, the adapter, `mongodb` or `nodemailer`.
+- `npm test` — Node's built-in test runner (`tests/*.test.mjs`). `tests/validation.test.mjs`, `tests/schedule.test.mjs` and `tests/saveQueue.test.mjs` are pure unit tests (no services needed). `tests/signin.test.mjs` is the end-to-end suite (magic-link sign-in, per-user data isolation using a second seeded user, input validation, signed-out access): it needs `docker compose up -d` running, creates and drops a separate `goals_test` Postgres database, builds the app, starts it on a free port (the app creates its own tables at startup), and cleans up after itself (including only its own MailHog message). It also checks the schema can be re-applied safely. Run it after changing next-auth, the adapter, `pg` or `nodemailer`.
 
 ## Local setup
 
-- Copy `.env.example` to `.env.local`. It lists `NEXTAUTH_URL`, `NEXTAUTH_SECRET` (production only), `MONGODB_URI`, and the `EMAIL_*` SMTP settings.
-- `docker compose up -d` starts MongoDB (port 27017, data in the `db_data` volume) and MailHog (SMTP on 1025, web UI on 8025) for catching magic-link emails locally. Locally, set `MONGODB_URI=mongodb://localhost:27017/goals`, `EMAIL_SERVER_HOST=localhost` and `EMAIL_SERVER_PORT=1025`.
-- On first start with an empty volume, Mongo runs `docker/mongo-init/seed.js`, which creates the `gary@shayoo.ie` user in the `goals` database. Init scripts do not re-run on an existing volume; to reseed, run `docker compose down -v` and then `docker compose up -d`.
+- Copy `.env.example` to `.env.local` (the defaults match docker compose). It lists `NEXTAUTH_URL`, `NEXTAUTH_SECRET` (production only), `DATABASE_URL`, and the `EMAIL_*` SMTP settings.
+- `docker compose up -d` starts Postgres 17 (port 5432, user/password/db all `goals`, data in the `pg_data` volume) and MailHog (SMTP on 1025, web UI on 8025) for catching magic-link emails locally.
+- There is no seed data: sign in with any email, then fill in the profile on `/editUser`. The tables are created automatically when the server starts.
+- Deploying: see `DEPLOY.md` (target is HostStack with Mailjet for email).
 
 ## Architecture
 
-There is a single MongoDB connection: the native driver's `MongoClient` promise in `src/lib/mongodb.js`, configured by `MONGODB_URI` (the database name is taken from the URI path). It is shared by:
+The database is Postgres, configured by `DATABASE_URL`. `src/lib/pg.js` exports one small shared `pg` Pool (max 3 connections, because the hosted free tier is tiny). It connects lazily on first query, so `next build` never needs a database. It is shared by:
 
-- **NextAuth** via `@auth/mongodb-adapter`. The options live in `src/lib/auth.js` (`authOptions`); `pages/api/auth/[...nextauth].js` just wraps them.
-- **App data**, through `getUsers()` / `findUserByEmail()` in `src/lib/db.js`, which use the `users` collection. NextAuth's adapter also stores its users in that collection, so the two share it.
+- **NextAuth** via `@auth/pg-adapter` (tables `users`, `accounts`, `sessions`, `verification_token`). The options live in `src/lib/auth.js` (`authOptions`); `pages/api/auth/[...nextauth].js` just wraps them. Sessions are stored in the database.
+- **App data**: `findUserByEmail()`, `saveProfile()` and `saveCounters()` in `src/lib/db.js`. The profile lives in two extra columns on the same `users` table (`max_drinking_days`, `drinking_days_so_far`; `name` is the adapter's own column), so one row per user.
 
-Dependency pinning that is easy to break: the app runs stable `next-auth` v4 with `mongodb` 8 and `nodemailer` 11, which are **outside next-auth's declared peer ranges**. `package.json` `overrides` force them to resolve (that is what clears the `npm audit` findings), and the adapter is `@auth/mongodb-adapter` because the older `@next-auth/mongodb-adapter` breaks on driver 6+ (it reads `.value` from `findOneAndDelete`, which kills the magic-link token step). After changing any of next-auth, the adapter, `mongodb` or `nodemailer`, re-test a real sign-in end to end (request link in MailHog, follow it, check the session). Auth.js v5 is still beta and would not remove the need for the overrides.
+Schema and migrations: the whole schema is one idempotent SQL string in `src/lib/schema.js` (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`). `instrumentation.js` runs it through `migrate()` once when the server starts (not during build), so there is no separate migration step. If `DATABASE_URL` is missing or the database is unreachable the server refuses to start, which is what a platform health check should see. To change the schema, append idempotent statements to `schema.js`; do not edit existing ones.
+
+Dependency pinning that is easy to break: the app runs stable `next-auth` v4 with `nodemailer` 11, which is **outside next-auth's declared peer range** (`^7`). A `package.json` `overrides` entry forces it (that clears the `npm audit` findings). `@auth/pg-adapter` is an Auth.js v5-era package; it works with next-auth v4 (the e2e suite proves it, the docs do not say so). After changing any of next-auth, the adapter, `pg` or `nodemailer`, run `npm test`. Auth.js v5 is still beta.
+
+Health check: `GET /api/health` returns 200 without touching the database. Memory: a production server measured about 125 MB idle and 170 MB under 300 concurrent requests (the hosted free tier has a hard 256 MB limit, no swap).
 
 Data flow and access control: every user's data is keyed by the **email in their session**, never by anything the client sends.
 - `getSession(req, res)` in `src/lib/auth.js` returns the signed-in session as plain JSON, or `null`. Use it in `getServerSideProps` and API routes.

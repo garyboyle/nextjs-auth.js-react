@@ -1,10 +1,10 @@
 import { getServerSession } from "next-auth/next";
 import EmailProvider from "next-auth/providers/email";
-import { MongoDBAdapter } from "@auth/mongodb-adapter";
-import clientPromise from "./mongodb";
+import PostgresAdapter from "@auth/pg-adapter";
+import pool from "./pg";
 
 export const authOptions = {
-  adapter: MongoDBAdapter(clientPromise),
+  adapter: PostgresAdapter(pool),
   providers: [
     // Passwordless / email sign in
     EmailProvider({
