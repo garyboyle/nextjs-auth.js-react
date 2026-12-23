@@ -1,6 +1,6 @@
 import React from "react";
 import NavBar from "@components/navBar";
-import db from "./api/utils/db";
+import { getUsers } from "../src/lib/db";
 
 export default function editUser({ maxDrinkingDays, drinkingDaysSoFar, name }) {
   return (
@@ -50,7 +50,8 @@ export default function editUser({ maxDrinkingDays, drinkingDaysSoFar, name }) {
 }
 
 export async function getServerSideProps() {
-  const user = await db.get("users").findOne({ email: "gary@shayoo.ie" });
+  const users = await getUsers();
+  const user = await users.findOne({ email: "gary@shayoo.ie" });
 
   return {
     props: {

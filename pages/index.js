@@ -2,7 +2,7 @@ import React from "react";
 import { signIn, useSession } from "next-auth/react";
 import NextDrinkingDay from "@components/nextDrinkingDay";
 import NavBar from "@components/navBar";
-import db from "./api/utils/db";
+import { getUsers } from "../src/lib/db";
 
 export default function Page({ maxDrinkingDays, drinkingDaysSoFar, name }) {
   const { data: session } = useSession();
@@ -37,7 +37,8 @@ export default function Page({ maxDrinkingDays, drinkingDaysSoFar, name }) {
 }
 
 export async function getServerSideProps({ res }) {
-  const user = await db.get("users").findOne({ email: "gary@shayoo.ie" });
+  const users = await getUsers();
+  const user = await users.findOne({ email: "gary@shayoo.ie" });
 
   if (!user || !user.name) {
     res.writeHead(302, {
