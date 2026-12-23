@@ -1,12 +1,9 @@
 const WHOLE_NUMBER = /^\d{1,3}$/;
 
-// Validates the account form. Returns { value } with the cleaned fields
-// (numbers as real numbers) or { error } with a code the form can show.
-export function parseProfile(body) {
-  const { name, maxDrinkingDays, drinkingDaysSoFar } = body ?? {};
-
-  const cleanName = typeof name === "string" ? name.trim() : "";
-  if (cleanName.length < 1 || cleanName.length > 100) return { error: "name" };
+// Validates the two counters. Returns { value } with real numbers, or { error }
+// with a code the form can show ("max", "soFar" or "range").
+export function parseCounters(body) {
+  const { maxDrinkingDays, drinkingDaysSoFar } = body ?? {};
 
   const max = parseWholeNumber(maxDrinkingDays);
   if (max === null || max < 1 || max > 365) return { error: "max" };
@@ -16,9 +13,20 @@ export function parseProfile(body) {
 
   if (soFar > max) return { error: "range" };
 
-  return {
-    value: { name: cleanName, maxDrinkingDays: max, drinkingDaysSoFar: soFar },
-  };
+  return { value: { maxDrinkingDays: max, drinkingDaysSoFar: soFar } };
+}
+
+// Validates the account form: the counters plus a name. Returns { value } with
+// the cleaned fields or { error } with a code ("name" or one from parseCounters).
+export function parseProfile(body) {
+  const name = body?.name;
+  const cleanName = typeof name === "string" ? name.trim() : "";
+  if (cleanName.length < 1 || cleanName.length > 100) return { error: "name" };
+
+  const counters = parseCounters(body);
+  if (counters.error) return counters;
+
+  return { value: { name: cleanName, ...counters.value } };
 }
 
 function parseWholeNumber(input) {

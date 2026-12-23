@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseProfile } from "../src/lib/validation.js";
+import { parseProfile, parseCounters } from "../src/lib/validation.js";
 
 const valid = { name: "Sam", maxDrinkingDays: "50", drinkingDaysSoFar: "3" };
 
@@ -51,3 +51,26 @@ for (const [override, code] of invalid) {
 test("rejects a missing body", () => {
   assert.deepEqual(parseProfile(undefined), { error: "name" });
 });
+
+test("parseCounters accepts valid counters (numbers or strings) and ignores other fields", () => {
+  assert.deepEqual(parseCounters({ maxDrinkingDays: 30, drinkingDaysSoFar: "7", name: "x", email: "a@b.c" }), {
+    value: { maxDrinkingDays: 30, drinkingDaysSoFar: 7 },
+  });
+});
+
+const invalidCounters = [
+  [{}, "max"],
+  [undefined, "max"],
+  [{ maxDrinkingDays: 0, drinkingDaysSoFar: 0 }, "max"],
+  [{ maxDrinkingDays: 366, drinkingDaysSoFar: 0 }, "max"],
+  [{ maxDrinkingDays: 10, drinkingDaysSoFar: -1 }, "soFar"],
+  [{ maxDrinkingDays: 10 }, "soFar"],
+  [{ maxDrinkingDays: 10, drinkingDaysSoFar: 11 }, "range"],
+  [{ maxDrinkingDays: [10], drinkingDaysSoFar: 1 }, "max"],
+];
+
+for (const [body, code] of invalidCounters) {
+  test(`parseCounters rejects ${JSON.stringify(body)} with "${code}"`, () => {
+    assert.deepEqual(parseCounters(body), { error: code });
+  });
+}

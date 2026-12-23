@@ -5,7 +5,12 @@ import NavBar from "@components/navBar";
 import { getSession } from "../src/lib/auth";
 import { findUserByEmail } from "../src/lib/db";
 
-export default function Page({ maxDrinkingDays, drinkingDaysSoFar, name }) {
+export default function Page({
+  maxDrinkingDays,
+  drinkingDaysSoFar,
+  name,
+  year,
+}) {
   const { data: session } = useSession();
 
   return (
@@ -29,6 +34,7 @@ export default function Page({ maxDrinkingDays, drinkingDaysSoFar, name }) {
               maxDrinkingDaysInitialValue={maxDrinkingDays}
               drinkingDaysSoFarStartInitialValue={drinkingDaysSoFar}
               name={name}
+              year={year}
             />
           </div>
         </>
@@ -54,6 +60,7 @@ export async function getServerSideProps({ req, res }) {
       maxDrinkingDays: user.maxDrinkingDays,
       drinkingDaysSoFar: user.drinkingDaysSoFar ?? 0,
       name: user.name,
+      year: new Date().getFullYear(),
     },
   };
 }

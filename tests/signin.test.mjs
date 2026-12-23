@@ -260,6 +260,64 @@ test("a user without a profile is sent to the edit form", async () => {
   }
 });
 
+const putCounters = (body) =>
+  request("/api/user/counters", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+const AFTER_COUNTERS = { name: "Renamed", maxDrinkingDays: 30, drinkingDaysSoFar: 7 };
+
+test("PUT /api/user/counters saves the counters for the signed-in user only", async () => {
+  const res = await putCounters({
+    maxDrinkingDays: 30,
+    drinkingDaysSoFar: 7,
+    name: "Hacked",
+    email: OTHER,
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { maxDrinkingDays: 30, drinkingDaysSoFar: 7 });
+
+  const mine = await profile(EMAIL);
+  assert.deepEqual(mine, AFTER_COUNTERS, "counters changed, name untouched");
+  assert.equal(typeof mine.drinkingDaysSoFar, "number");
+  assert.deepEqual(await profile(OTHER), OTHER_PROFILE);
+});
+
+test("PUT /api/user/counters rejects invalid values and changes nothing", async () => {
+  const bad = [
+    [{ maxDrinkingDays: 0, drinkingDaysSoFar: 0 }, "max"],
+    [{ maxDrinkingDays: "abc", drinkingDaysSoFar: 0 }, "max"],
+    [{ maxDrinkingDays: 400, drinkingDaysSoFar: 0 }, "max"],
+    [{ maxDrinkingDays: 30, drinkingDaysSoFar: -1 }, "soFar"],
+    [{ maxDrinkingDays: 30, drinkingDaysSoFar: 31 }, "range"],
+    [{}, "max"],
+  ];
+  for (const [body, code] of bad) {
+    const res = await putCounters(body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.deepEqual(await res.json(), { error: code }, JSON.stringify(body));
+  }
+  assert.deepEqual(await profile(EMAIL), AFTER_COUNTERS);
+  assert.deepEqual(await profile(OTHER), OTHER_PROFILE);
+});
+
+test("the counters endpoint only accepts PUT", async () => {
+  for (const method of ["GET", "POST", "DELETE"]) {
+    const res = await request("/api/user/counters", { method });
+    assert.equal(res.status, 405, method);
+  }
+});
+
+test("the home page reflects saved counters and uses the current year", async () => {
+  const html = await (await request("/")).text();
+  // React's server rendering puts a <!-- --> marker between adjacent text nodes
+  assert.match(html, /30(<!-- -->)? max drinking days/);
+  assert.match(html, /7(<!-- -->)? days drinking so far/);
+  const year = new Date().getFullYear();
+  assert.match(html, new RegExp(`\\d{1,2}(st|nd|rd|th) [A-Z][a-z]{2} (<!-- -->)?${year}`));
+});
+
 test("signing out clears the session", async () => {
   const { csrfToken } = await (await request("/api/auth/csrf")).json();
   await request("/api/auth/signout", form({ csrfToken, callbackUrl: `${base}/` }));
@@ -274,7 +332,9 @@ test("signed out: API routes return 401 and change nothing", async () => {
   for (const body of attempts) {
     assert.equal((await request("/api/user/save", form(body))).status, 401);
   }
-  assert.deepEqual(await profile(EMAIL), { name: "Renamed", maxDrinkingDays: 20, drinkingDaysSoFar: 5 });
+  assert.equal((await putCounters({ maxDrinkingDays: 1, drinkingDaysSoFar: 0 })).status, 401);
+  assert.equal((await putCounters({ maxDrinkingDays: 1, drinkingDaysSoFar: 0, email: OTHER })).status, 401);
+  assert.deepEqual(await profile(EMAIL), AFTER_COUNTERS);
   assert.deepEqual(await profile(OTHER), OTHER_PROFILE);
 });
 

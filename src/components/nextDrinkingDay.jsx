@@ -1,10 +1,24 @@
 import React, { useState } from "react";
-import { format, addDays } from "date-fns";
+import { format } from "date-fns";
+import { nextDrinkingDate } from "../lib/schedule";
+import { createSaveQueue } from "../lib/saveQueue";
+
+const MAX_LIMIT = 365;
+
+async function saveCounters(counters) {
+  const res = await fetch("/api/user/counters", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(counters),
+  });
+  if (!res.ok) throw new Error(`Save failed (${res.status})`);
+}
 
 export default function NextDrinkingDay({
   maxDrinkingDaysInitialValue,
   drinkingDaysSoFarStartInitialValue,
   name,
+  year,
 }) {
   const [maxDrinkingDays, setMaxDrinkingDays] = useState(
     maxDrinkingDaysInitialValue
@@ -12,20 +26,42 @@ export default function NextDrinkingDay({
   const [drinkingDaysSoFar, setDrinkingDaysSoFar] = useState(
     drinkingDaysSoFarStartInitialValue
   );
+  const [error, setError] = useState(null);
+
+  // Changes show immediately, are saved in order, and roll back if a save fails.
+  const [saveQueue] = useState(() =>
+    createSaveQueue(
+      saveCounters,
+      {
+        maxDrinkingDays: maxDrinkingDaysInitialValue,
+        drinkingDaysSoFar: drinkingDaysSoFarStartInitialValue,
+      },
+      {
+        onFailure: (confirmed) => {
+          setMaxDrinkingDays(confirmed.maxDrinkingDays);
+          setDrinkingDaysSoFar(confirmed.drinkingDaysSoFar);
+          setError("Couldn't save your change, so it was undone. Try again.");
+        },
+      }
+    )
+  );
+
+  function change(next) {
+    setError(null);
+    setMaxDrinkingDays(next.maxDrinkingDays);
+    setDrinkingDaysSoFar(next.drinkingDaysSoFar);
+    saveQueue.enqueue(next);
+  }
 
   function handleMaxDrinkingDaysChange(delta) {
-    setMaxDrinkingDays(+maxDrinkingDays + delta);
+    change({ maxDrinkingDays: maxDrinkingDays + delta, drinkingDaysSoFar });
   }
 
   function handleDrinkingDaysSoFarChange(delta) {
-    setDrinkingDaysSoFar(+drinkingDaysSoFar + delta);
+    change({ maxDrinkingDays, drinkingDaysSoFar: drinkingDaysSoFar + delta });
   }
 
-  const nextDrinkDay = Math.ceil(
-    (365 * (+drinkingDaysSoFar + 1)) / maxDrinkingDays
-  );
-
-  const nextDate = addDays(new Date(2026, 0, 1), nextDrinkDay);
+  const nextDate = nextDrinkingDate(year, drinkingDaysSoFar, maxDrinkingDays);
 
   return (
     <>
@@ -36,16 +72,25 @@ export default function NextDrinkingDay({
         🍺🍺🍺🍺🍺🍺🍺🍺
       </h1>
 
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          {error}
+        </div>
+      )}
+
       <p>
         <button
           className="btn btn-primary m-2"
+          aria-label="Increase max drinking days"
+          disabled={maxDrinkingDays >= MAX_LIMIT}
           onClick={() => handleMaxDrinkingDaysChange(1)}
         >
           +
         </button>
         <button
           className="btn btn-primary m-2"
-          disabled={drinkingDaysSoFar >= maxDrinkingDays}
+          aria-label="Decrease max drinking days"
+          disabled={maxDrinkingDays <= 1 || drinkingDaysSoFar >= maxDrinkingDays}
           onClick={() => handleMaxDrinkingDaysChange(-1)}
         >
           -
@@ -55,6 +100,7 @@ export default function NextDrinkingDay({
       <p>
         <button
           className="btn btn-primary m-2"
+          aria-label="Add a drinking day"
           disabled={drinkingDaysSoFar >= maxDrinkingDays}
           onClick={() => handleDrinkingDaysSoFarChange(1)}
         >
@@ -62,6 +108,8 @@ export default function NextDrinkingDay({
         </button>
         <button
           className="btn btn-primary m-2"
+          aria-label="Remove a drinking day"
+          disabled={drinkingDaysSoFar <= 0}
           onClick={() => handleDrinkingDaysSoFarChange(-1)}
         >
           -
