@@ -5,3 +5,8 @@ export async function getUsers() {
   const client = await clientPromise;
   return client.db().collection("users");
 }
+
+export async function findUserByEmail(email) {
+  const users = await getUsers();
+  return users.findOne({ email });
+}

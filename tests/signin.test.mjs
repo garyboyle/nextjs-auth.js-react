@@ -1,4 +1,6 @@
-// End-to-end test of the magic-link sign-in flow (NextAuth + MongoDB adapter + SMTP).
+// End-to-end test of the magic-link sign-in flow (NextAuth + MongoDB adapter + SMTP)
+// and of per-user data access: pages and API routes only serve and change the
+// signed-in user's own record.
 //
 // Prerequisites: `docker compose up -d` (MongoDB on 27017, MailHog on 1025/8025).
 // It builds the app, starts it on a free port against a separate `goals_test`
@@ -10,6 +12,7 @@ import net from "node:net";
 import { MongoClient } from "mongodb";
 
 const EMAIL = "e2e-signin@example.test";
+const OTHER = "e2e-other@example.test"; // a second user whose data must never change
 const MAILHOG = process.env.MAILHOG_URL ?? "http://localhost:8025";
 const MONGODB_URI = process.env.TEST_MONGODB_URI ?? "mongodb://localhost:27017/goals_test";
 const NEXT_BIN = "node_modules/next/dist/bin/next";
@@ -58,6 +61,14 @@ const freePort = () =>
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const users = () => mongo.db().collection("users");
+const profile = async (email) => {
+  const { name, maxDrinkingDays, drinkingDaysSoFar } = await users().findOne({ email });
+  return { name, maxDrinkingDays, drinkingDaysSoFar };
+};
+const OTHER_PROFILE = { name: "Other", maxDrinkingDays: 99, drinkingDaysSoFar: 9 };
+const validForm = { name: "Renamed", maxDrinkingDays: "20", drinkingDaysSoFar: "5" };
+
 const mailhogMessagesFor = async (email) => {
   const { items } = await (await fetch(`${MAILHOG}/api/v2/messages`)).json();
   return items.filter((m) => m.To.some((t) => `${t.Mailbox}@${t.Domain}` === email));
@@ -80,12 +91,10 @@ before(async () => {
   }
   const db = mongo.db();
   await db.dropDatabase();
-  await db.collection("users").insertOne({
-    email: EMAIL,
-    name: "E2E",
-    maxDrinkingDays: 10,
-    drinkingDaysSoFar: 0,
-  });
+  await db.collection("users").insertMany([
+    { email: EMAIL, name: "E2E", maxDrinkingDays: 10, drinkingDaysSoFar: 0 },
+    { email: OTHER, name: "Other", maxDrinkingDays: 99, drinkingDaysSoFar: 9 },
+  ]);
 
   const port = await freePort();
   base = `http://localhost:${port}`;
@@ -179,9 +188,102 @@ test("the link is single-use", async () => {
   assert.match(res.headers.get("location"), /error=Verification/);
 });
 
+test("the home page shows the signed-in user's own data", async () => {
+  const res = await request("/");
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /Hi (<!-- -->)?E2E/);
+  assert.doesNotMatch(html, /Other/);
+});
+
+test("GET /api/user/read returns only the signed-in user's profile", async () => {
+  const res = await request("/api/user/read");
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    email: EMAIL,
+    name: "E2E",
+    maxDrinkingDays: 10,
+    drinkingDaysSoFar: 0,
+  });
+});
+
+test("API routes reject the wrong HTTP method", async () => {
+  assert.equal((await request("/api/user/save")).status, 405);
+  assert.equal((await request("/api/user/read", { method: "POST" })).status, 405);
+});
+
+test("saving updates only the signed-in user, even if the body names another email", async () => {
+  const res = await request("/api/user/save", form({ ...validForm, name: "  Renamed  ", email: OTHER }));
+  assert.equal(res.status, 303);
+  assert.match(res.headers.get("location"), /^(https?:\/\/[^/]+)?\/$/);
+
+  const mine = await profile(EMAIL);
+  assert.deepEqual(mine, { name: "Renamed", maxDrinkingDays: 20, drinkingDaysSoFar: 5 });
+  assert.equal(typeof mine.maxDrinkingDays, "number", "numbers are stored as numbers");
+  assert.deepEqual(await profile(OTHER), OTHER_PROFILE);
+});
+
+test("invalid input is rejected and nothing is saved", async () => {
+  const cases = [
+    [{ maxDrinkingDays: "abc" }, "max"],
+    [{ maxDrinkingDays: "0" }, "max"],
+    [{ maxDrinkingDays: "1e3" }, "max"],
+    [{ drinkingDaysSoFar: "-1" }, "soFar"],
+    [{ name: "   " }, "name"],
+    [{ drinkingDaysSoFar: "30" }, "range"],
+  ];
+  for (const [override, code] of cases) {
+    const res = await request("/api/user/save", form({ ...validForm, name: "Bad", ...override }));
+    assert.equal(res.status, 303, JSON.stringify(override));
+    assert.match(res.headers.get("location"), new RegExp(`/editUser\\?error=${code}$`), JSON.stringify(override));
+  }
+  assert.deepEqual(await profile(EMAIL), { name: "Renamed", maxDrinkingDays: 20, drinkingDaysSoFar: 5 });
+  assert.deepEqual(await profile(OTHER), OTHER_PROFILE);
+});
+
+test("the edit form shows the user's values and any error", async () => {
+  const res = await request("/editUser?error=max");
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /value="Renamed"/);
+  assert.match(html, /whole number from 1 to 365/);
+});
+
+test("a user without a profile is sent to the edit form", async () => {
+  await users().updateOne({ email: EMAIL }, { $unset: { name: "" } });
+  try {
+    const res = await request("/");
+    assert.ok([302, 307].includes(res.status), `status ${res.status}`);
+    assert.match(res.headers.get("location"), /\/editUser$/);
+  } finally {
+    await users().updateOne({ email: EMAIL }, { $set: { name: "Renamed" } });
+  }
+});
+
 test("signing out clears the session", async () => {
   const { csrfToken } = await (await request("/api/auth/csrf")).json();
   await request("/api/auth/signout", form({ csrfToken, callbackUrl: `${base}/` }));
   const session = await (await request("/api/auth/session")).json();
   assert.ok(!session?.user, "no user in session after sign out");
+});
+
+test("signed out: API routes return 401 and change nothing", async () => {
+  assert.equal((await request("/api/user/read")).status, 401);
+
+  const attempts = [validForm, { ...validForm, email: EMAIL }, { ...validForm, email: OTHER }];
+  for (const body of attempts) {
+    assert.equal((await request("/api/user/save", form(body))).status, 401);
+  }
+  assert.deepEqual(await profile(EMAIL), { name: "Renamed", maxDrinkingDays: 20, drinkingDaysSoFar: 5 });
+  assert.deepEqual(await profile(OTHER), OTHER_PROFILE);
+});
+
+test("signed out: the home page asks you to sign in, the edit form redirects", async () => {
+  const home = await request("/");
+  assert.equal(home.status, 200);
+  assert.match(await home.text(), /Not signed in/);
+
+  const edit = await request("/editUser");
+  assert.ok([302, 307].includes(edit.status), `status ${edit.status}`);
+  assert.match(edit.headers.get("location"), /^(https?:\/\/[^/]+)?\/$/);
 });

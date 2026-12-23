@@ -12,7 +12,7 @@ A small Next.js (pages router, plain JS/JSX) app that tracks "drinking days" aga
 - `npm run build` / `npm start` — production build / serve (`next start`; port 3000 unless `PORT` is set)
 - Node 26.x, set in `.nvmrc` and `engines` in `package.json`
 - `npm run lint` — ESLint 9 with `eslint-config-next` (flat config in `eslint.config.mjs`). Stay on ESLint 9: the Next config's plugins don't support 10 yet.
-- `npm test` — Node's built-in test runner (`tests/*.test.mjs`). The only test is an end-to-end magic-link sign-in check: it needs `docker compose up -d` running, builds the app, starts it on a free port against a separate `goals_test` database, and cleans up after itself (including only its own MailHog message). Run it after changing next-auth, the adapter, `mongodb` or `nodemailer`.
+- `npm test` — Node's built-in test runner (`tests/*.test.mjs`). `tests/validation.test.mjs` is a pure unit test of `parseProfile()`. `tests/signin.test.mjs` is the end-to-end suite (magic-link sign-in, per-user data isolation using a second seeded user, input validation, signed-out access): it needs `docker compose up -d` running, builds the app, starts it on a free port against a separate `goals_test` database, and cleans up after itself (including only its own MailHog message). Run it after changing next-auth, the adapter, `mongodb` or `nodemailer`.
 
 ## Local setup
 
@@ -24,18 +24,19 @@ A small Next.js (pages router, plain JS/JSX) app that tracks "drinking days" aga
 
 There is a single MongoDB connection: the native driver's `MongoClient` promise in `src/lib/mongodb.js`, configured by `MONGODB_URI` (the database name is taken from the URI path). It is shared by:
 
-- **NextAuth** (`pages/api/auth/[...nextauth].js`) via `@auth/mongodb-adapter`.
-- **App data**, through `getUsers()` in `src/lib/db.js`, which returns the `users` collection. NextAuth's adapter also stores its users in that collection, so the two share it.
+- **NextAuth** via `@auth/mongodb-adapter`. The options live in `src/lib/auth.js` (`authOptions`); `pages/api/auth/[...nextauth].js` just wraps them.
+- **App data**, through `getUsers()` / `findUserByEmail()` in `src/lib/db.js`, which use the `users` collection. NextAuth's adapter also stores its users in that collection, so the two share it.
 
 Dependency pinning that is easy to break: the app runs stable `next-auth` v4 with `mongodb` 8 and `nodemailer` 11, which are **outside next-auth's declared peer ranges**. `package.json` `overrides` force them to resolve (that is what clears the `npm audit` findings), and the adapter is `@auth/mongodb-adapter` because the older `@next-auth/mongodb-adapter` breaks on driver 6+ (it reads `.value` from `findOneAndDelete`, which kills the magic-link token step). After changing any of next-auth, the adapter, `mongodb` or `nodemailer`, re-test a real sign-in end to end (request link in MailHog, follow it, check the session). Auth.js v5 is still beta and would not remove the need for the overrides.
 
-Data flow:
-- `pages/index.js` gets the user in `getServerSideProps` via `getUsers()`. It passes `name`, `maxDrinkingDays` and `drinkingDaysSoFar` to `src/components/nextDrinkingDay.jsx`, and shows the UI only when `useSession()` has a session.
-- `pages/editUser.js` posts a form to `pages/api/user/save.js`, which `$set`s those fields and redirects to `/`. `pages/api/user/read.js` returns the user as JSON.
+Data flow and access control: every user's data is keyed by the **email in their session**, never by anything the client sends.
+- `getSession(req, res)` in `src/lib/auth.js` returns the signed-in session as plain JSON, or `null`. Use it in `getServerSideProps` and API routes.
+- `pages/index.js` loads the signed-in user's profile and redirects to `/editUser` if it is incomplete (no name or max). It passes `name`, `maxDrinkingDays` and `drinkingDaysSoFar` to `src/components/nextDrinkingDay.jsx`. Signed out, it shows a sign-in button.
+- `pages/editUser.js` requires a session (redirects to `/` otherwise) and posts a form to `pages/api/user/save.js`.
+- `pages/api/user/save.js` (POST) returns 401 without a session, validates the form with `parseProfile()` in `src/lib/validation.js` (name 1-100 chars, max 1-365, so far 0-365 and not above max; stored as numbers), updates only the session user's record, and redirects with 303. Invalid input redirects to `/editUser?error=<code>`. `pages/api/user/read.js` (GET) returns only the session user's profile, or 401.
 - Anything under `pages/` becomes a route, so shared helpers belong in `src/lib/`, not `pages/api/`.
 
 Known quirks to be aware of:
-- The user email `gary@shayoo.ie` is **hardcoded** in `index.js`, `editUser.js`, `save.js` and `read.js`. The API routes do not check the session, so data is not per-user yet.
-- `[...nextauth].js` has a large commented-out legacy config below the active code. It is dead code.
+- The +/- buttons in `nextDrinkingDay.jsx` only change client state; nothing persists until the edit form is saved. The component also hardcodes the year 2026 and divides by `maxDrinkingDays`, so a profile must never have a max of 0 (the save validation and the redirect in `index.js` guard this).
 - `@components/*` is a path alias to `src/components/*`, defined in `jsconfig.json`.
 - Styling is Bootstrap 5, imported globally in `pages/_app.js`.

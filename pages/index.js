@@ -2,7 +2,8 @@ import React from "react";
 import { signIn, useSession } from "next-auth/react";
 import NextDrinkingDay from "@components/nextDrinkingDay";
 import NavBar from "@components/navBar";
-import { getUsers } from "../src/lib/db";
+import { getSession } from "../src/lib/auth";
+import { findUserByEmail } from "../src/lib/db";
 
 export default function Page({ maxDrinkingDays, drinkingDaysSoFar, name }) {
   const { data: session } = useSession();
@@ -36,22 +37,23 @@ export default function Page({ maxDrinkingDays, drinkingDaysSoFar, name }) {
   );
 }
 
-export async function getServerSideProps({ res }) {
-  const users = await getUsers();
-  const user = await users.findOne({ email: "gary@shayoo.ie" });
+export async function getServerSideProps({ req, res }) {
+  const session = await getSession(req, res);
+  if (!session) return { props: { session: null } };
 
-  if (!user || !user.name) {
-    res.writeHead(302, {
-      Location: "/editUser",
-    });
-    res.end();
+  const user = await findUserByEmail(session.user.email);
+
+  // New users (or incomplete profiles) fill in their details first
+  if (!user?.name || !user.maxDrinkingDays) {
+    return { redirect: { destination: "/editUser", permanent: false } };
   }
 
   return {
     props: {
-      maxDrinkingDays: user?.maxDrinkingDays || 0,
-      drinkingDaysSoFar: user?.drinkingDaysSoFar || 0,
-      name: user?.name || "",
+      session,
+      maxDrinkingDays: user.maxDrinkingDays,
+      drinkingDaysSoFar: user.drinkingDaysSoFar ?? 0,
+      name: user.name,
     },
   };
 }
