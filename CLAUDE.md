@@ -9,8 +9,8 @@ A small Next.js (pages router, plain JS/JSX) app that tracks "drinking days" aga
 ## Commands
 
 - `npm run dev` — dev server (`next`, port 3000)
-- `npm run build` / `npm start` — production build / serve (`next start -p $PORT`, so `PORT` must be set)
-- Node 26.x, set in `.nvmrc` and `engines` in `package.json` (Heroku reads `engines`)
+- `npm run build` / `npm start` — production build / serve (`next start`; port 3000 unless `PORT` is set)
+- Node 26.x, set in `.nvmrc` and `engines` in `package.json`
 - There is no lint or test tooling (no ESLint config, test runner, or test files).
 
 ## Local setup
@@ -18,7 +18,6 @@ A small Next.js (pages router, plain JS/JSX) app that tracks "drinking days" aga
 - Copy `.env.example` to `.env.local`. It lists `NEXTAUTH_URL`, `NEXTAUTH_SECRET` (production only), `MONGODB_URI`, and the `EMAIL_*` SMTP settings.
 - `docker compose up -d` starts MongoDB (port 27017, data in the `db_data` volume) and MailHog (SMTP on 1025, web UI on 8025) for catching magic-link emails locally. Locally, set `MONGODB_URI=mongodb://localhost:27017/goals`, `EMAIL_SERVER_HOST=localhost` and `EMAIL_SERVER_PORT=1025`.
 - On first start with an empty volume, Mongo runs `docker/mongo-init/seed.js`, which creates the `gary@shayoo.ie` user in the `goals` database. Init scripts do not re-run on an existing volume; to reseed, run `docker compose down -v` and then `docker compose up -d`.
-- Production is deployed to Heroku via the Next.js buildpack.
 
 ## Architecture
 
