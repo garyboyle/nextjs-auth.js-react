@@ -4,14 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-A small Next.js (pages router, plain JS/JSX) app that tracks "drinking days" against a goal. Sign-in is passwordless (magic link by email) via NextAuth. The app began as Create React App and had Next.js retrofitted, so some CRA leftovers remain (`public/index.html`, `src/serviceWorker.js`, `src/setupTests.js`, `eslintConfig: react-app`) and are not used by Next.
+A small Next.js (pages router, plain JS/JSX) app that tracks "drinking days" against a goal. Sign-in is passwordless (magic link by email) via NextAuth. The app began as Create React App and had Next.js retrofitted; the CRA leftovers have since been removed.
 
 ## Commands
 
 - `npm run dev` — dev server (`next`, port 3000)
 - `npm run build` / `npm start` — production build / serve (`next start -p $PORT`, so `PORT` must be set)
 - Node 26.x, set in `.nvmrc` and `engines` in `package.json` (Heroku reads `engines`)
-- There is no lint or test script, and no test files, despite the testing-library dependencies.
+- There is no lint or test tooling (no ESLint config, test runner, or test files).
 
 ## Local setup
 
