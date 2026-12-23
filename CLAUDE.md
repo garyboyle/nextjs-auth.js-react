@@ -11,7 +11,8 @@ A small Next.js (pages router, plain JS/JSX) app that tracks "drinking days" aga
 - `npm run dev` — dev server (`next`, port 3000)
 - `npm run build` / `npm start` — production build / serve (`next start`; port 3000 unless `PORT` is set)
 - Node 26.x, set in `.nvmrc` and `engines` in `package.json`
-- There is no lint or test tooling (no ESLint config, test runner, or test files).
+- `npm run lint` — ESLint 9 with `eslint-config-next` (flat config in `eslint.config.mjs`). Stay on ESLint 9: the Next config's plugins don't support 10 yet.
+- `npm test` — Node's built-in test runner (`tests/*.test.mjs`). The only test is an end-to-end magic-link sign-in check: it needs `docker compose up -d` running, builds the app, starts it on a free port against a separate `goals_test` database, and cleans up after itself (including only its own MailHog message). Run it after changing next-auth, the adapter, `mongodb` or `nodemailer`.
 
 ## Local setup
 
